@@ -489,8 +489,26 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 
 #ifdef LAB_PGTBL
 void
+vmprintlevel(pagetable_t pagetable, uint64 va0, int level) {
+  // there are 2^9 = 512 PTEs in a page table.
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+    if((pte & PTE_V) == 0)continue;
+    uint64 pa = PTE2PA(pte);
+    uint64 va = va0 | (uint64)i<<PXSHIFT(level);
+    for(int j=0;j<(3-level);j++)printf(" ..");
+    printf("%p: pte %p pa %p\n", (void*)va, (void*)pte, (void*)pa);
+    if((pte & PTE_V) && (pte & (PTE_R|PTE_W|PTE_X)) == 0){
+      // this PTE points to a lower-level page table.
+      vmprintlevel((pagetable_t)pa, va, level-1);
+    }
+  }
+}
+void
 vmprint(pagetable_t pagetable) {
   // your code here
+  printf("page table %p\n", pagetable);
+  vmprintlevel(pagetable, 0, 2);
 }
 #endif
 
