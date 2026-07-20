@@ -1,0 +1,6 @@
+usertrap()
+p->trapframe->a7=7, represents the syscall id
+user mode
+the instruction is "lw	s2,0(zero) # 0 <_entry-0x80000000>",  the register is 80001c8c
+a
+a
