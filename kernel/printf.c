@@ -176,3 +176,14 @@ printfinit(void)
   initlock(&pr.lock, "pr");
   pr.locking = 1;
 }
+
+void
+backtrace(void)
+{
+  printf("backtrace:\n");
+  // printf("%p\n", (void*)r_fp());
+  void* p0=(void*)r_fp();
+  for(void* p=p0;PGROUNDDOWN((uint64)p)==PGROUNDDOWN((uint64)p0);p=(void*)*(uint64*)(p-16)){
+    printf("%p\n", (void*)*(uint64*)(p-8));
+  }
+}

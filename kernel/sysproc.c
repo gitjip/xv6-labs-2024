@@ -60,6 +60,7 @@ sys_sleep(void)
   acquire(&tickslock);
   ticks0 = ticks;
   while(ticks - ticks0 < n){
+    // printf("sleep: %u, %u\n", ticks, ticks0);
     if(killed(myproc())){
       release(&tickslock);
       return -1;
@@ -67,6 +68,7 @@ sys_sleep(void)
     sleep(&ticks, &tickslock);
   }
   release(&tickslock);
+  backtrace();
   return 0;
 }
 
