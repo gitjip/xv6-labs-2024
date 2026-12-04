@@ -315,7 +315,6 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
@@ -324,13 +323,11 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
       panic("uvmcopy: page not present");
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
+    *pte = PA2PTE(pa) | ((flags & ~PTE_W) | PTE_COW);
+    if(mappages(new, i, PGSIZE, (uint64)pa, (flags & ~PTE_W) | PTE_COW) != 0){
       goto err;
     }
+    ++refcount[(pa-KERNBASE)/PGSIZE];
   }
   return 0;
 
@@ -365,11 +362,23 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
     va0 = PGROUNDDOWN(dstva);
     if(va0 >= MAXVA)
       return -1;
-    pte = walk(pagetable, va0, 0);
-    if(pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0 ||
-       (*pte & PTE_W) == 0)
+    if((pte = walk(pagetable, va0, 0)) == 0)
       return -1;
-    pa0 = PTE2PA(*pte);
+    if((*pte & PTE_V) == 0)
+      return -1;
+    if((*pte & PTE_U) == 0)
+      return -1;
+    if((*pte & PTE_W) == 0){
+      if(*pte & PTE_COW){
+        if(cow_fault(pagetable, va0) < 0)
+          return -1;
+      } else {
+        return -1;
+      }
+    }
+    pa0 = walkaddr(pagetable, va0);
+    if(pa0 == 0)
+      return -1;
     n = PGSIZE - (dstva - va0);
     if(n > len)
       n = len;
@@ -448,4 +457,45 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   } else {
     return -1;
   }
+}
+
+int
+cow_fault(pagetable_t pagetable, uint64 va)
+{
+  pte_t *pte;
+  uint64 pa;
+  char *mem;
+  uint flags;
+  int idx;
+
+  if(va >= MAXVA) return -1;
+  va = PGROUNDDOWN(va);
+  pte = walk(pagetable, va, 0);
+  if(pte == 0) return -1;
+  if((*pte & PTE_V) == 0) return -1;
+  if((*pte & PTE_COW) == 0) return -1;
+
+  pa = PTE2PA(*pte);
+  if(pa < KERNBASE || pa >= PHYSTOP){
+    printf("cow_fault: bad pa=%p\n", (void*)pa);
+    return -1;
+  }
+  idx = (pa - KERNBASE) / PGSIZE;
+  if(idx < 0 || idx >= (PHYSTOP - KERNBASE) / PGSIZE){
+    printf("cow_fault: bad idx=%d\n", idx);
+    return -1;
+  }
+  flags = PTE_FLAGS(*pte);
+
+  if(refcount[idx] == 1){
+    *pte = (flags | PTE_W) & ~PTE_COW;
+    sfence_vma();
+    return 0;
+  }
+  if((mem = kalloc()) == 0) return -1;
+  memmove(mem, (char*)pa, PGSIZE);
+  kfree((void*)pa);
+  *pte = PA2PTE((uint64)mem) | ((flags | PTE_W) & ~PTE_COW);
+  sfence_vma();
+  return 0;
 }

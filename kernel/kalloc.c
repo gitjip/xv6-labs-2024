@@ -14,6 +14,8 @@ void freerange(void *pa_start, void *pa_end);
 extern char end[]; // first address after kernel.
                    // defined by kernel.ld.
 
+int refcount[(PHYSTOP - KERNBASE) / PGSIZE];
+
 struct run {
   struct run *next;
 };
@@ -48,13 +50,22 @@ kfree(void *pa)
 {
   struct run *r;
 
-  if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
+  r = (struct run*)pa;
+
+  if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP){
+    // printf("kfree: pa=%p idx=%ld ref=%d\n", pa, ((uint64)r-KERNBASE)/PGSIZE, refcount[((uint64)r-KERNBASE)/PGSIZE]);
     panic("kfree");
+  }
+
+  acquire(&kmem.lock);
+  if(--refcount[((uint64)r-KERNBASE)/PGSIZE] > 0){
+    release(&kmem.lock);
+    return;
+  }
+  release(&kmem.lock);
 
   // Fill with junk to catch dangling refs.
   memset(pa, 1, PGSIZE);
-
-  r = (struct run*)pa;
 
   acquire(&kmem.lock);
   r->next = kmem.freelist;
@@ -76,7 +87,9 @@ kalloc(void)
     kmem.freelist = r->next;
   release(&kmem.lock);
 
-  if(r)
+  if(r){
     memset((char*)r, 5, PGSIZE); // fill with junk
+    refcount[((uint64)r-KERNBASE)/PGSIZE]=1;
+  }
   return (void*)r;
 }
